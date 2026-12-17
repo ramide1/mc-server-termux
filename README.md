@@ -14,11 +14,13 @@ This script allows you to easily set up and run a Minecraft server on your Andro
 # Installation
 To set up your Minecraft server, simply run the following command in Termux:
 ```bash
-curl -s -o ~/x https://raw.githubusercontent.com/ramide1/mc-server-termux/main/install && . ~/x
+curl -fsSL -o ~/x https://raw.githubusercontent.com/ramide1/mc-server-termux/main/install && . ~/x
 ```
 This command will:
-- Download the installation script.
+- Download the installation script (`-f` fails instead of executing an error page).
 - Execute the script to set up your Minecraft server.
+
+Or clone the repo and run it from there: `git clone https://github.com/ramide1/mc-server-termux && cd mc-server-termux && bash install`.
 # Usage
 After running the installation script, follow the on-screen instructions to:
 - Choose a directory for your server.

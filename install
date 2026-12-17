@@ -1,20 +1,23 @@
 #!/bin/bash
 
-rm ~/x
+# The README runs this script compiled from ~/x: clean that copy up, but
+# only when this really is it (running a clone must not delete ~/x).
+if [ "$(readlink -f "${BASH_SOURCE[0]}")" = "$(readlink -f "$HOME/x")" ]; then
+    rm -f "$HOME/x"
+fi
 
 pkg upgrade -y && echo "Updated packages" || echo "Error updating packages"
 
 if [ ! -d "$HOME/storage" ]; then
     echo "Requesting storage permissions..."
-    termux-setup-storage
-    if [ $? -ne 0 ]; then
+    if ! termux-setup-storage; then
         echo "Failed to set up storage. Exiting."
         exit 1
     fi
     echo "Storage permissions granted."
 fi
 
-read -p "Enter the directory name for your Minecraft server: " directory_name
+read -r -p "Enter the directory name for your Minecraft server: " directory_name
 server_dir="$HOME/storage/shared/$directory_name"
 mkdir -p "$server_dir"
 cd "$server_dir" || { echo "Failed to access server directory"; exit 1; }
@@ -42,10 +45,14 @@ if [ "$java_ver" != 25 ]; then
     exit 1
 fi
 
-read -p "Enter the amount of RAM to allocate (in GB, e.g., 1 for 1 GB): " ram
-if ! [[ "$ram" =~ ^[0-9]+$ ]]; then
+read -r -p "Enter the amount of RAM to allocate (in GB, e.g., 1 for 1 GB): " ram
+if ! [[ "$ram" =~ ^[0-9]+$ ]] || [ "$ram" -lt 1 ]; then
     echo "Invalid input. Exiting."
     exit 1
+fi
+device_ram_gb=$(( $(awk '/MemTotal/{print $2}' /proc/meminfo) / 1024 / 1024 ))
+if [ "$ram" -gt "$device_ram_gb" ]; then
+    echo "Warning: $ram GB is more than this device's RAM ($device_ram_gb GB); the server may be killed."
 fi
 
 echo "Select server type:"
@@ -64,7 +71,7 @@ if [ "$server_type" != "1" ] && [ "$server_type" != "2" ] && [ "$server_type" !=
     exit 1
 fi
 
-read -p "Enter Minecraft version (e.g., 26.2): " version
+read -r -p "Enter Minecraft version (e.g., 26.2): " version
 
 if ! [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
     echo "Invalid version format. Expected format: x.x (e.g., 26.2) or x.x.x (e.g., 26.1.2)"
@@ -90,7 +97,16 @@ case "$server_type" in
         ;;
     4)
         echo "Fetching Fabric installer..."
-        download_url="https://meta.fabricmc.net/v2/versions/loader/$version/0.17.2/1.1.0/server/jar"
+        # Latest loader for this version and the latest stable installer,
+        # from Fabric's meta API (hardcoded versions go stale).
+        loader=$(curl -fsSL "https://meta.fabricmc.net/v2/versions/loader/$version" | awk -F'"' '/"version"/{if (!v) v=$4} END{print v}')
+        installer=$(curl -fsSL "https://meta.fabricmc.net/v2/versions/installer" | awk -F'"' '/"version"/{v=$4} /"stable": true/ && !s {s=v} END{print s}')
+        if [ -z "$loader" ] || [ -z "$installer" ]; then
+            echo "Error fetching the Fabric loader/installer version. Exiting."
+            exit 1
+        fi
+        echo "Fabric loader $loader, installer $installer"
+        download_url="https://meta.fabricmc.net/v2/versions/loader/$version/$loader/$installer/server/jar"
         ;;
     5)
         echo "Fetching Folia build information..."
@@ -105,7 +121,7 @@ case "$server_type" in
         download_url=$(curl -s "https://mcjars.app/api/v1/builds/SPIGOT/$version/latest?tracking=none" | sed -n 's/.*"jarUrl": *"\([^"]*\)".*/\1/p')
         ;;
     8)
-        read -p "Enter Forge version (e.g., 59.0.1): " forge_version
+        read -r -p "Enter Forge version (e.g., 59.0.1): " forge_version
 
         if ! [[ "$forge_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "Invalid version format. Expected format: x.x.x (e.g., 59.0.1)"
@@ -118,8 +134,8 @@ case "$server_type" in
 esac
 
 echo "Downloading server from $download_url..."
-curl -o "server.jar" "$download_url"
-if [ $? -ne 0 ]; then
+# -f: a 404 must fail instead of saving the error page as server.jar.
+if ! curl -fL -o "server.jar" "$download_url"; then
     echo "Error downloading the server."
     exit 1
 fi
@@ -127,8 +143,11 @@ echo "Download complete."
 
 if [ "$server_type" = "8" ]; then
     echo "Installing Forge Server..."
-    java -jar server.jar --installServer
-    rm server.jar server.jar.log run.sh run.bat user_jvm_args.txt 
+    if ! java -jar server.jar --installServer; then
+        echo "Error installing the Forge server."
+        exit 1
+    fi
+    rm -f server.jar server.jar.log run.sh run.bat user_jvm_args.txt
 fi
 
 echo "Creating mcserver command..."
@@ -137,10 +156,10 @@ if [ -f "$mcserver_path" ]; then
     echo "Warning: \"mcserver\" command already exists. Overwriting..."
 fi
 
-echo "Acepting Minecraft eula..."
+echo "Accepting Minecraft eula..."
 echo "eula=true" > "eula.txt"
 
-read -p "Enable Aikar's Flags (yes or no, default yes, not working on 32 bits devices): " enable_aikar_flags
+read -r -p "Enable Aikar's Flags (yes or no, default yes, not working on 32 bits devices): " enable_aikar_flags
 
 if [ "$enable_aikar_flags" != "yes" ] && [ "$enable_aikar_flags" != "no" ] && [ "$enable_aikar_flags" != "" ]; then
     echo "Invalid option. Exiting."
@@ -163,7 +182,7 @@ else
     {
     echo "#!/bin/bash"
     echo "cd \"$server_dir\""
-    echo "java -Xms${ram}G -Xmx${ram}G ${server_flags} -jar server.jar nogui"
+    echo "java -Xms${ram}G -Xmx${ram}G ${server_flags} -jar server.jar nogui \"\$@\""
     } > "$mcserver_path"
 fi
 
